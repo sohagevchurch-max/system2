@@ -1,0 +1,97 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+
+    // تحقق صلاحية لوحة الأدمن من جهة الخادم؛ لا يحتاج هذا المسار إلى مستند فعلي.
+    match /adminAccess/{docId} {
+      allow get: if signedIn()
+        && request.auth.token.email == 'sohagevchurch@gmail.com';
+      allow list, create, update, delete: if false;
+    }
+
+    // عداد مركزي: يسمح بإنشاء أول رقم (1) ثم زيادة الرقم بمقدار واحد فقط.
+    match /counters/orders {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['lastNumber'])
+        && request.resource.data.lastNumber is int
+        && request.resource.data.lastNumber == 1;
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['lastNumber'])
+        && request.resource.data.lastNumber is int
+        && request.resource.data.lastNumber == resource.data.lastNumber + 1;
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      // الحسابات المسجلة تستطيع مشاهدة الطلبات وتحديث الدفع والتنفيذ والإلغاء.
+      allow read: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll([
+          'orderNumber', 'cardType', 'smallQty', 'largeQty', 'quantity', 'price',
+          'customerName', 'paid', 'completed', 'cancelled', 'businessDate',
+          'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'orderNumber', 'cardType', 'smallQty', 'largeQty', 'quantity', 'price',
+          'customerName', 'paid', 'completed', 'cancelled', 'businessDate',
+          'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+        ])
+        && request.resource.data.orderNumber is int
+        && request.resource.data.orderNumber == getAfter(
+          /databases/$(database)/documents/counters/orders
+        ).data.lastNumber
+        && request.resource.data.cardType in ['small', 'large', 'mixed']
+        && request.resource.data.smallQty is int
+        && request.resource.data.largeQty is int
+        && request.resource.data.smallQty >= 0
+        && request.resource.data.largeQty >= 0
+        && request.resource.data.smallQty <= 999
+        && request.resource.data.largeQty <= 999
+        && request.resource.data.quantity is int
+        && request.resource.data.quantity == request.resource.data.smallQty + request.resource.data.largeQty
+        && request.resource.data.quantity > 0
+        && request.resource.data.price is int
+        && request.resource.data.price == (request.resource.data.smallQty * 10) + (request.resource.data.largeQty * 30)
+        && ((request.resource.data.smallQty > 0 && request.resource.data.largeQty == 0 && request.resource.data.cardType == 'small')
+          || (request.resource.data.smallQty == 0 && request.resource.data.largeQty > 0 && request.resource.data.cardType == 'large')
+          || (request.resource.data.smallQty > 0 && request.resource.data.largeQty > 0 && request.resource.data.cardType == 'mixed'))
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() <= 100
+        && request.resource.data.paid is bool
+        && request.resource.data.completed is bool
+        && request.resource.data.cancelled == false
+        && request.resource.data.businessDate is string
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedBy == request.auth.uid;
+
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'customerName', 'paid', 'completed', 'cancelled', 'updatedAt', 'updatedBy'
+        ])
+        && request.resource.data.orderNumber == resource.data.orderNumber
+        && request.resource.data.cardType == resource.data.cardType
+        && request.resource.data.price == resource.data.price
+        && request.resource.data.businessDate == resource.data.businessDate
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() <= 100
+        && request.resource.data.paid is bool
+        && request.resource.data.completed is bool
+        && request.resource.data.cancelled is bool
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedBy == request.auth.uid;
+
+      // لا يتم حذف الطلبات نهائيًا؛ يحتفظ النظام بسجل الطلب الملغي.
+      allow delete: if false;
+    }
+  }
+}
