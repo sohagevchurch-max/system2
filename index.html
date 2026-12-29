@@ -246,6 +246,10 @@
               <label for="customerName">2. اسم العميل <span style="font-weight:400;color:#8795a7">(اختياري)</span></label>
               <input id="customerName" type="text" maxlength="100" placeholder="اكتب اسم العميل لو متاح" />
             </div>
+            <div class="customer-row">
+              <label for="customPrice">السعر بالجنيه <span style="font-weight:400;color:#8795a7">(غيّره لو فيه خصم)</span></label>
+              <input id="customPrice" type="text" inputmode="numeric" maxlength="6" />
+            </div>
             <div class="group-label">3. حالة الدفع</div>
             <div class="payment-options">
               <label class="choice-pill"><input type="radio" name="payment" value="unpaid" checked /><span>لم يدفع بعد</span></label>
@@ -488,22 +492,36 @@
       return { smallQty: quantityValue("smallQty"), largeQty: quantityValue("largeQty") };
     }
 
+    // السعر المكتوب في الخانة، وإلا السعر العادي
+    function getOrderPrice() {
+      const { smallQty, largeQty } = getOrderQuantities();
+      const typed = normalizeDigits($("customPrice").value).trim();
+      if (!typed) return (smallQty * 10) + (largeQty * 30);
+      return /^\d{1,6}$/.test(typed) ? Number(typed) : null;
+    }
+
     function updateOrderSummary() {
       const { smallQty, largeQty } = getOrderQuantities();
       const quantity = smallQty + largeQty;
-      const price = (smallQty * 10) + (largeQty * 30);
+      $("customPrice").placeholder = String((smallQty * 10) + (largeQty * 30));
+      const price = getOrderPrice() ?? 0;
       $("selectedPrice").innerHTML = `${price.toLocaleString("ar-EG")} <span style="font-size:16px">جنيه</span>`;
       $("selectedCardName").textContent = `${smallQty.toLocaleString("ar-EG")} صغير + ${largeQty.toLocaleString("ar-EG")} كبير`;
       $("selectedQuantity").textContent = `${quantity.toLocaleString("ar-EG")} كارت`;
       $("createOrderButton").disabled = quantity === 0;
     }
 
-    ["smallQty", "largeQty"].forEach(id => $(id).addEventListener("input", updateOrderSummary));
+    ["smallQty", "largeQty"].forEach(id => $(id).addEventListener("input", () => {
+      $("customPrice").value = "";
+      updateOrderSummary();
+    }));
+    $("customPrice").addEventListener("input", updateOrderSummary);
     document.querySelectorAll("[data-qty-step]").forEach(button => {
       button.addEventListener("click", () => {
         const input = $(button.dataset.qtyStep);
         const next = Math.max(0, Math.min(999, quantityValue(input.id) + Number(button.dataset.step)));
         input.value = String(next);
+        $("customPrice").value = "";
         updateOrderSummary();
       });
     });
@@ -647,7 +665,11 @@
         showToast("حدد عدد كروت واحد على الأقل قبل حفظ الطلب.");
         return;
       }
-      const price = (smallQty * 10) + (largeQty * 30);
+      const price = getOrderPrice();
+      if (price === null) {
+        showToast("اكتب السعر كرقم صحيح من غير كسور.");
+        return;
+      }
       const cardType = smallQty > 0 && largeQty > 0 ? "mixed" : (largeQty > 0 ? "large" : "small");
       const counterRef = doc(db, "counters", "orders");
       const orderRef = doc(collection(db, "orders"));
@@ -687,6 +709,7 @@
         $("customerName").value = "";
         $("smallQty").value = "1";
         $("largeQty").value = "0";
+        $("customPrice").value = "";
         updateOrderSummary();
         document.querySelector('input[name="payment"][value="unpaid"]').checked = true;
         showToast(`تم حفظ الطلب بنجاح. رقم الطلب: #${newNumber}`);
